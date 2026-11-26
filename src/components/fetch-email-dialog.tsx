@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { FileImage, FileText, Loader2, Mail, RefreshCw } from "lucide-react";
 import { listSupplierInvoiceEmails, fetchEmailAttachment } from "@/lib/api/email-invoices.functions";
-import { pdfToImageBlob, base64ToBlob } from "@/lib/pdf-to-image";
+import { MAX_DIRECT_PDF_BYTES, pdfToImageBlob, base64ToBlob } from "@/lib/pdf-to-image";
 import { extractPdfText } from "@/lib/pdf-text";
 import { fileToBase64 } from "@/lib/file-to-base64";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -48,6 +48,11 @@ export function FetchEmailDialog({
         const { text, hasMeaningfulText } = await extractPdfText(pdfBlob);
         if (hasMeaningfulText) {
           onSelectText(text);
+          return;
+        }
+        // Scanned attachment: send the PDF whole so every page is read, unless it's too big.
+        if (pdfBlob.size <= MAX_DIRECT_PDF_BYTES) {
+          onSelectImage(result.base64, result.mimeType);
           return;
         }
         const imageBlob = await pdfToImageBlob(pdfBlob);

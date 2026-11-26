@@ -14,7 +14,7 @@ import {
 import { getServerConfig } from "../config.server";
 import { withTenant } from "../db/tenant.server";
 import { requireUserId } from "../auth/require-user.server";
-import { analyzeInvoiceLayout } from "../azure-document-intelligence.server";
+import { analyzeInvoiceLayout, getGoogleDocumentAiConfig } from "../google-document-ai.server";
 import type { getDb } from "../db/client.server";
 import { allocateCreditNotes, purchaseBillTotal } from "../purchase-math";
 
@@ -266,7 +266,7 @@ export function flagSuspiciousDuplicateRows(
   }
 }
 
-// Guidance that applies regardless of whether the model is reading Azure OCR output or a PDF's
+// Guidance that applies regardless of whether the model is reading Google Document AI output or a PDF's
 // own embedded text layer — column-mapping conventions, the row-anchoring failure mode, layout
 // quirks, and field-ownership rules don't depend on how the text was obtained.
 const SHARED_EXTRACTION_GUIDANCE = [
@@ -319,24 +319,20 @@ export const extractInvoice = createServerFn({ method: "POST" })
         throw new Error("This PDF's embedded text is too sparse to read — it may be a scanned image saved as PDF.");
       }
     } else {
-      if (!config.azureDocIntelEndpoint || !config.azureDocIntelKey) {
+      const googleConfig = getGoogleDocumentAiConfig();
+      if (!googleConfig) {
         throw new Error(
-          "Azure Document Intelligence is not configured. Add AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT and AZURE_DOCUMENT_INTELLIGENCE_KEY to your .env file to enable AI invoice extraction.",
+          "Google Document AI is not configured. Add GOOGLE_CLOUD_PROJECT_ID, GOOGLE_DOCUMENT_AI_LOCATION, GOOGLE_DOCUMENT_AI_PROCESSOR_ID and GOOGLE_SERVICE_ACCOUNT_JSON to the environment to enable invoice scanning.",
         );
       }
-      // Pipeline: Bill Image -> Azure Document Intelligence (Layout) -> OCR text + table grid ->
-      // ChatGPT -> structured JSON. Azure's layout model is a specialist OCR+table-structure
-      // engine, so it pins every printed value to an exact row/column far more reliably than
-      // asking a vision LLM to read the raw photo.
-      const layout = await analyzeInvoiceLayout(
-        config.azureDocIntelEndpoint,
-        config.azureDocIntelKey,
-        Buffer.from(data.imageBase64!, "base64"),
-      );
+      // Pipeline: Bill photo / scanned PDF -> Google Document AI (Form Parser) -> OCR text +
+      // table grids + labelled fields -> ChatGPT -> structured JSON. The Form Parser is a
+      // specialist OCR+table engine, so it pins every printed value to an exact row/column far
+      // more reliably than asking a vision LLM to read the raw photo. Scanned PDFs are sent
+      // whole, so every page of a multi-page invoice is read.
+      const layout = await analyzeInvoiceLayout(googleConfig, Buffer.from(data.imageBase64!, "base64"), data.mimeType);
       if (!layout.text || layout.text.replace(/[^a-zA-Z0-9]/g, "").length < 20) {
-        throw new Error(
-          "Azure Document Intelligence could not read any text from this photo. Try a clearer, better-lit photo.",
-        );
+        throw new Error("Could not read any text from this document. Try a clearer, better-lit photo.");
       }
       sourceText = layout.text;
     }
@@ -347,7 +343,7 @@ export const extractInvoice = createServerFn({ method: "POST" })
 
     const framing = usingDirectText
       ? "You are an expert pharmacist's assistant that converts a purchase invoice's own embedded PDF text into structured data. This text was extracted directly from the PDF's text layer (via pdf.js), not by OCR — every character is exactly what the invoice-generating software wrote, so trust it verbatim and never 'correct' a character as if it were an OCR misread. The one imperfection: text was grouped into lines by on-page position, so a row is given as 'cell | cell | cell' in left-to-right order, but exactly which column a cell belongs to still needs to be inferred the same way you would from a printed table."
-      : "You are an expert pharmacist's assistant that converts OCR-extracted text and table structure from an Indian pharmaceutical purchase invoice into structured data. You are NOT looking at the original photo — you are given Azure Document Intelligence's OCR output: the full document text in reading order, plus an explicit row/column grid for every table it detected on the page. Azure's OCR is very accurate but not perfect — resolve likely misreads using context (a numeric column showing a stray letter almost certainly meant the visually similar digit: O->0, S->5, I or l->1, B->8, G->6, Z->2).";
+      : "You are an expert pharmacist's assistant that converts OCR-extracted text and table structure from an Indian pharmaceutical purchase invoice into structured data. You are NOT looking at the original photo — you are given Google Document AI's OCR output: the full document text in reading order, the labelled key/value fields it found, plus an explicit row/column grid for every table it detected (tables on later pages are labelled with their page). The OCR is very accurate but not perfect — resolve likely misreads using context (a numeric column showing a stray letter almost certainly meant the visually similar digit: O->0, S->5, I or l->1, B->8, G->6, Z->2).";
 
     const nullRule = usingDirectText
       ? "- Only output null for a field when it is genuinely absent from the text (including stacked lines under the medicine name) — this text is exact, so there's no 'garbled OCR' case to guess around; null means the invoice simply doesn't print that value."

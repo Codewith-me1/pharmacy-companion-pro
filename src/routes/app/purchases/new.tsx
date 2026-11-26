@@ -1,4 +1,4 @@
-import { useDeferredValue, useState } from "react";
+import { useDeferredValue, useEffect, useRef, useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -25,7 +25,7 @@ import {
   purchaseBillTotal,
 } from "@/lib/purchase-math";
 import { fileToBase64 } from "@/lib/file-to-base64";
-import { pdfToImageBlob } from "@/lib/pdf-to-image";
+import { MAX_DIRECT_PDF_BYTES, pdfToImageBlob } from "@/lib/pdf-to-image";
 import { extractPdfText } from "@/lib/pdf-text";
 import { enhanceInvoiceImage } from "@/lib/enhance-image";
 import { FetchEmailDialog } from "@/components/fetch-email-dialog";
@@ -190,8 +190,10 @@ function NewPurchase() {
 
   async function processBase64(base64: string, mimeType: string, source: "camera" | "pdf" | "email") {
     setSourceLabel(source);
-    setStep("enhancing");
-    const enhanced = await enhanceInvoiceImage(base64, mimeType);
+    // PDFs go to the OCR untouched (it reads every page); only photos get cleaned up first.
+    const isPdf = mimeType === "application/pdf";
+    if (!isPdf) setStep("enhancing");
+    const enhanced = isPdf ? { base64, mimeType } : await enhanceInvoiceImage(base64, mimeType);
     setStep("extracting");
     try {
       const result = await extractInvoice({
@@ -243,6 +245,11 @@ function NewPurchase() {
         await processRawText(text, source);
         return;
       }
+      // A scanned PDF: send it whole so every page is read, unless it's too big to upload.
+      if (file.size <= MAX_DIRECT_PDF_BYTES) {
+        await processFile(file, source);
+        return;
+      }
       const imageBlob = await pdfToImageBlob(file);
       await processFile(imageBlob, source);
     } catch (err) {
@@ -262,7 +269,9 @@ function NewPurchase() {
 
   // Enter moves to the next field (medicine -> pack -> batch -> ...), and from a row's last field
   // to the first field of the next row — keyboard entry without reaching for the mouse or Tab.
-  function handleGridEnter(e: React.KeyboardEvent<HTMLElement>) {
+  // Enter on the very last field of the bottom row adds a fresh empty row and jumps to its
+  // medicine name, so a whole bill can be typed without touching the mouse.
+  function handleGridEnter(e: React.KeyboardEvent<HTMLTableElement>) {
     if (e.key !== "Enter" || !(e.target instanceof HTMLInputElement)) return;
     const inputs = Array.from(e.currentTarget.querySelectorAll<HTMLInputElement>("tbody input"));
     const next = inputs[inputs.indexOf(e.target) + 1];
@@ -271,9 +280,20 @@ function NewPurchase() {
       next.focus();
       next.select();
     } else {
-      e.target.blur();
+      focusNewRowRef.current = true;
+      addBlankItem();
     }
   }
+
+  const itemsTableRef = useRef<HTMLTableElement>(null);
+  const focusNewRowRef = useRef(false);
+  const itemCount = draft?.items.length ?? 0;
+  useEffect(() => {
+    if (!focusNewRowRef.current) return;
+    focusNewRowRef.current = false;
+    const rows = itemsTableRef.current?.querySelectorAll("tbody tr");
+    rows?.[rows.length - 1]?.querySelector<HTMLInputElement>("input")?.focus();
+  }, [itemCount]);
 
   function removeItem(index: number) {
     setDraft((d) => (d ? { ...d, items: d.items.filter((_, i) => i !== index) } : d));
@@ -544,7 +564,7 @@ function NewPurchase() {
               </div>
             </CardHeader>
             <CardContent>
-              <Table onKeyDown={handleGridEnter}>
+              <Table ref={itemsTableRef} onKeyDown={handleGridEnter}>
                 <TableHeader>
                   <TableRow>
                     <TableHead>Medicine</TableHead>

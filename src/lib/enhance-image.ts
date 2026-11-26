@@ -10,8 +10,8 @@ interface Point {
 }
 
 // Runs client-side only (called from event handlers, never during SSR render). Improves OCR
-// accuracy on real-world purchase invoice photos before they're sent to Azure Document
-// Intelligence: detects the invoice's paper edges and un-skews it to a flat top-down rectangle
+// accuracy on real-world purchase invoice photos before they're sent to Google Document
+// AI: detects the invoice's paper edges and un-skews it to a flat top-down rectangle
 // (fixes photos taken at an angle), removes shadows/uneven lighting, boosts local contrast,
 // converts to grayscale, and sharpens text edges. Falls back to a dependency-free version of the
 // same idea (no perspective correction) if OpenCV.js can't load, and falls back to the original,
@@ -20,7 +20,7 @@ interface Point {
 //
 // Auto-rotation is intentionally NOT hand-rolled here: browsers already decode images respecting
 // EXIF orientation by default (drawImage/`<img>` honor `image-orientation: from-image`), and
-// Azure Document Intelligence's layout model is itself robust to in-plane rotation/skew — a
+// Google Document AI's OCR is itself robust to in-plane rotation/skew — a
 // custom text-orientation heuristic would be guesswork without much benefit on top of those two.
 export async function enhanceInvoiceImage(base64: string, mimeType: string): Promise<{ base64: string; mimeType: string }> {
   try {
