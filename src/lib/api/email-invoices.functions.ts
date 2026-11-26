@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { buffer as streamToBuffer } from "node:stream/consumers";
-import { getImapClient } from "../imap-client.server";
+import { createImapClient, describeImapError, getStoredImapConfig } from "../imap-client.server";
 import { withTenant } from "../db/tenant.server";
 import { requireUserId } from "../auth/require-user.server";
 
@@ -39,15 +39,20 @@ export const listSupplierInvoiceEmails = createServerFn({ method: "GET" })
     // Look up IMAP credentials in a brief scoped transaction, then release it before the
     // potentially slow IMAP session (connect + scan up to 100 emails) — no need to hold a
     // pooled DB connection for that whole time.
-    const client = await withTenant(userId, (db) => getImapClient(db));
-    await client.connect();
+    const config = await withTenant(userId, (db) => getStoredImapConfig(db));
+    const client = await createImapClient(config);
+    try {
+      await client.connect();
+    } catch (err) {
+      throw new Error(describeImapError(err, config.imapHost));
+    }
     try {
       const lock = await client.getMailboxLock("INBOX");
       try {
         const since = new Date();
         since.setDate(since.getDate() - (data?.days ?? 30));
 
-        const uids = await client.search({ since }, { uid: true });
+        const uids = (await client.search({ since }, { uid: true })) || [];
         const recentUids = uids.slice(-100); // cap scan size
         if (recentUids.length === 0) return [];
 
@@ -84,8 +89,13 @@ export const fetchEmailAttachment = createServerFn({ method: "POST" })
   .inputValidator(z.object({ uid: z.number(), part: z.string() }))
   .handler(async ({ data }) => {
     const userId = await requireUserId();
-    const client = await withTenant(userId, (db) => getImapClient(db));
-    await client.connect();
+    const config = await withTenant(userId, (db) => getStoredImapConfig(db));
+    const client = await createImapClient(config);
+    try {
+      await client.connect();
+    } catch (err) {
+      throw new Error(describeImapError(err, config.imapHost));
+    }
     try {
       const lock = await client.getMailboxLock("INBOX");
       try {

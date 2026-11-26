@@ -275,9 +275,11 @@ function EmailIntegrationCard() {
     mutationFn: () => saveEmailSettings({ data: form }),
     onSuccess: () => {
       toast.success("Email integration saved.");
+      setTestResult(null);
       queryClient.invalidateQueries({ queryKey: ["email-settings"] });
       setForm((f) => ({ ...f, password: "" }));
     },
+    onError: (err) => toast.error(err instanceof Error ? err.message : "Failed to save email settings."),
   });
 
   const testMutation = useMutation({
@@ -289,6 +291,11 @@ function EmailIntegrationCard() {
       setTestResult(result);
       if (result.ok) toast.success("Connected successfully.");
       else toast.error(result.error || "Connection failed.");
+    },
+    onError: (err) => {
+      const error = err instanceof Error ? err.message : "Connection failed.";
+      setTestResult({ ok: false, error });
+      toast.error(error);
     },
   });
 
@@ -372,7 +379,7 @@ function EmailIntegrationCard() {
           <Button
             variant="outline"
             onClick={() => testMutation.mutate()}
-            disabled={testMutation.isPending || !form.email || !form.imapHost || !form.password}
+            disabled={testMutation.isPending || !form.email || !form.imapHost || (!form.password && !data?.hasPassword)}
           >
             Test Connection
           </Button>

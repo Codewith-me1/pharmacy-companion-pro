@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { emailSettings } from "../db/schema";
 import { withTenant } from "../db/tenant.server";
 import { requireUserId } from "../auth/require-user.server";
+import { createImapClient, describeImapError, normalizeImapConfig } from "../imap-client.server";
 
 export const getEmailSettings = createServerFn({ method: "GET" }).handler(async () => {
   const userId = await requireUserId();
@@ -39,12 +40,13 @@ export const saveEmailSettings = createServerFn({ method: "POST" })
     return withTenant(userId, async (db) => {
       const [existing] = await db.select().from(emailSettings).limit(1);
       const values = {
-        email: data.email,
-        imapHost: data.imapHost,
         imapPort: data.imapPort,
         useTls: data.useTls,
         enabled: data.enabled,
-        ...(data.password ? { password: data.password } : {}),
+        email: data.email?.trim(),
+        imapHost: data.imapHost?.trim().toLowerCase(),
+        // App passwords are displayed with spaces; they aren't part of the password.
+        ...(data.password?.trim() ? { password: normalizeImapConfig({ email: "", imapHost: "", imapPort: 993, useTls: true, password: data.password }).password } : {}),
       };
       if (existing) {
         await db.update(emailSettings).set(values).where(eq(emailSettings.id, existing.id));
@@ -62,24 +64,31 @@ export const testEmailConnection = createServerFn({ method: "POST" })
       imapHost: z.string(),
       imapPort: z.number(),
       useTls: z.boolean(),
-      password: z.string(),
+      password: z.string().optional(), // blank = test with the saved password
     }),
   )
   .handler(async ({ data }) => {
-    await requireUserId(); // no DB access needed, just gate this to logged-in users
-    const { ImapFlow } = await import("imapflow");
-    const client = new ImapFlow({
-      host: data.imapHost,
-      port: data.imapPort,
-      secure: data.useTls,
-      auth: { user: data.email, pass: data.password },
-      logger: false,
-    });
+    const userId = await requireUserId();
+    let password = data.password?.trim() ?? "";
+    if (!password) {
+      password = await withTenant(userId, async (db) => {
+        const [row] = await db.select({ password: emailSettings.password }).from(emailSettings).limit(1);
+        return row?.password ?? "";
+      });
+    }
+    if (!password) return { ok: false, error: "Enter the app password to test the connection." };
+
+    const config = { ...data, password };
+    const client = await createImapClient(config);
     try {
       await client.connect();
-      await client.logout();
+      // Fetching invoices reads INBOX, so prove that works too, not just the login.
+      const lock = await client.getMailboxLock("INBOX");
+      lock.release();
       return { ok: true };
     } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : "Connection failed." };
+      return { ok: false, error: describeImapError(err, data.imapHost) };
+    } finally {
+      await client.logout().catch(() => {});
     }
   });
