@@ -35,6 +35,7 @@ export default defineConfig({
   // (not Edge), so `pg`/`imapflow`/`mailparser` still work.
   nitro: {
     preset: process.env.VERCEL ? "vercel" : "node-server",
+    // The Vercel function region (next to the database, for speed) is set in vercel.json.
   },
   // Server-only native/Node packages — keep Vite's dependency scanner from ever pre-bundling
   // these for the client, regardless of which module graph path discovers them first.

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, keepPreviousData } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { SearchCheck } from "lucide-react";
 import { listMedicines } from "@/lib/api/medicines.functions";
@@ -14,6 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 
 const emptyForm = {
   medicineId: undefined as number | undefined,
@@ -48,9 +49,11 @@ export function AddBatchDialog({
   const [medicinePickerOpen, setMedicinePickerOpen] = useState(false);
   const [medicineSearch, setMedicineSearch] = useState("");
 
+  const debouncedMedicineSearch = useDebouncedValue(medicineSearch);
   const { data: medicineResults } = useQuery({
-    queryKey: ["medicines", medicineSearch],
-    queryFn: () => listMedicines({ data: { search: medicineSearch } }),
+    placeholderData: keepPreviousData,
+    queryKey: ["medicines", debouncedMedicineSearch],
+    queryFn: () => listMedicines({ data: { search: debouncedMedicineSearch } }),
     enabled: medicinePickerOpen,
   });
   const { data: suppliers } = useQuery({ queryKey: ["suppliers"], queryFn: () => listSuppliers() });

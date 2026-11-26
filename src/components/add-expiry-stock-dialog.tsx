@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, keepPreviousData } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { SearchCheck } from "lucide-react";
 import { listMedicines } from "@/lib/api/medicines.functions";
@@ -16,6 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 
 // Writing off expired stock, in one click from the Inventory toolbar: search a medicine, pick the
 // batch, enter how many units expired. Records an "expired" stock movement, which *removes* that
@@ -40,9 +41,11 @@ export function AddExpiryStockDialog({
   const [medicinePickerOpen, setMedicinePickerOpen] = useState(false);
   const [medicineSearch, setMedicineSearch] = useState("");
 
+  const debouncedMedicineSearch = useDebouncedValue(medicineSearch);
   const { data: medicineResults } = useQuery({
-    queryKey: ["medicines", medicineSearch],
-    queryFn: () => listMedicines({ data: { search: medicineSearch } }),
+    placeholderData: keepPreviousData,
+    queryKey: ["medicines", debouncedMedicineSearch],
+    queryFn: () => listMedicines({ data: { search: debouncedMedicineSearch } }),
     enabled: medicinePickerOpen,
   });
   const { data: batches, isLoading: batchesLoading } = useQuery({

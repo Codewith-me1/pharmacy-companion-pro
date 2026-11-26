@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { CalendarClock, CalendarPlus, IndianRupee, ListFilter, Pencil, Pill, Plus, Search, SearchCheck, Trash2 } from "lucide-react";
 import { listMedicines, upsertMedicine, deleteMedicine, bulkImportMedicines } from "@/lib/api/medicines.functions";
@@ -49,6 +49,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { formatDate, formatInr } from "@/lib/format";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 
 export const Route = createFileRoute("/app/inventory/")({
   validateSearch: (search: Record<string, unknown>) => ({
@@ -112,9 +113,12 @@ function Inventory() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
 
+  const debouncedSearch = useDebouncedValue(search);
+  const debouncedBatchSearch = useDebouncedValue(batchSearch);
   const { data, isLoading } = useQuery({
-    queryKey: ["medicines", search, batchSearch, supplierFilter],
-    queryFn: () => listMedicines({ data: { search, batchSearch, supplierId: supplierFilter } }),
+    placeholderData: keepPreviousData,
+    queryKey: ["medicines", debouncedSearch, debouncedBatchSearch, supplierFilter],
+    queryFn: () => listMedicines({ data: { search: debouncedSearch, batchSearch: debouncedBatchSearch, supplierId: supplierFilter } }),
   });
   const { data: suppliers } = useQuery({ queryKey: ["suppliers"], queryFn: () => listSuppliers() });
   const { data: batchesForMedicine } = useQuery({

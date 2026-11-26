@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import { Search, Pill, Truck, Stethoscope, Users, ScanLine, Receipt } from "lucide-react";
 import { globalSearch } from "@/lib/api/search.functions";
 import { Input } from "@/components/ui/input";
 import { formatInr } from "@/lib/format";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 
 export function GlobalSearch() {
   const navigate = useNavigate();
@@ -27,10 +28,12 @@ export function GlobalSearch() {
     };
   }, []);
 
+  const debouncedQuery = useDebouncedValue(query);
   const { data } = useQuery({
-    queryKey: ["global-search", query],
-    queryFn: () => globalSearch({ data: { query } }),
-    enabled: query.trim().length > 0,
+    placeholderData: keepPreviousData,
+    queryKey: ["global-search", debouncedQuery],
+    queryFn: () => globalSearch({ data: { query: debouncedQuery } }),
+    enabled: debouncedQuery.trim().length > 0,
   });
 
   const hasResults =

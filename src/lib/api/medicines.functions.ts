@@ -116,7 +116,10 @@ export const searchMedicineBatches = createServerFn({ method: "GET" })
             ),
           ),
         )
-        .orderBy(asc(batches.expiryDate));
+        .orderBy(asc(batches.expiryDate))
+        // The POS dropdown shows a handful of rows; a one-letter search shouldn't ship the whole
+        // stock list to the browser on every keystroke.
+        .limit(50);
     });
   });
 

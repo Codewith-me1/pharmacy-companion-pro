@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   AlertTriangle,
@@ -44,6 +44,7 @@ import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, Command
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { formatDate, formatInr } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 
 export const Route = createFileRoute("/app/expiry/")({
   component: ExpiryPage,
@@ -94,9 +95,11 @@ function ExpiryPage() {
   const [medicinePickerOpen, setMedicinePickerOpen] = useState(false);
   const [medicineSearch, setMedicineSearch] = useState("");
   const [form, setForm] = useState(emptyExpiryForm);
+  const debouncedMedicineSearch = useDebouncedValue(medicineSearch);
   const { data: medicineResults } = useQuery({
-    queryKey: ["medicines", medicineSearch],
-    queryFn: () => listMedicines({ data: { search: medicineSearch } }),
+    placeholderData: keepPreviousData,
+    queryKey: ["medicines", debouncedMedicineSearch],
+    queryFn: () => listMedicines({ data: { search: debouncedMedicineSearch } }),
     enabled: medicinePickerOpen,
   });
 

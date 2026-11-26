@@ -114,12 +114,39 @@ async function buildDraftFromExtraction(db: ReturnType<typeof getDb>, extracted:
     matchedSupplier = found[0];
   }
 
+  // Catalog matches for every line in two queries total, instead of one or two per line — the
+  // queries shared one connection, so the old per-line Promise.all still ran them one after
+  // another, adding a round trip per invoice row before the draft came back.
+  const nameKeys = [...new Set(extracted.items.map((item) => item.medicineName.trim().toLowerCase()))];
+  const medicineRows =
+    nameKeys.length > 0
+      ? await db
+          .select()
+          .from(medicines)
+          .where(inArray(sql`lower(trim(${medicines.name}))`, nameKeys))
+          .orderBy(medicines.id)
+      : [];
+  const medicineByName = new Map<string, typeof medicines.$inferSelect>();
+  for (const row of medicineRows) {
+    const key = row.name.trim().toLowerCase();
+    if (!medicineByName.has(key)) medicineByName.set(key, row);
+  }
+  const matchedIds = [...new Set([...medicineByName.values()].map((m) => m.id))];
+  const existingBatchKeys = new Set(
+    (matchedIds.length > 0
+      ? await db
+          .select({ medicineId: batches.medicineId, batchNo: batches.batchNo })
+          .from(batches)
+          .where(inArray(batches.medicineId, matchedIds))
+      : []
+    ).map((b) => `${b.medicineId}|${b.batchNo.toUpperCase()}`),
+  );
+
   // Shared across all items — must live outside the map callback, otherwise each item would
   // check against its own fresh empty set and duplicate_batch could never actually fire.
   const seenBatches = new Set<string>();
 
-  const items = await Promise.all(
-    extracted.items.map(async (item) => {
+  const items = extracted.items.map((item) => {
       const flags: string[] = [];
       const expiryDate = normalizeExpiry(item.expiryDate);
 
@@ -130,9 +157,7 @@ async function buildDraftFromExtraction(db: ReturnType<typeof getDb>, extracted:
         flags.push("wrong_expiry");
       }
 
-      const existingMedicine = (
-        await db.select().from(medicines).where(ilike(medicines.name, item.medicineName)).limit(1)
-      )[0];
+      const existingMedicine = medicineByName.get(item.medicineName.trim().toLowerCase());
 
       if (existingMedicine) {
         if (item.gstPercent != null && Math.abs(existingMedicine.gstPercent - item.gstPercent) > 0.01) {
@@ -146,15 +171,8 @@ async function buildDraftFromExtraction(db: ReturnType<typeof getDb>, extracted:
           flags.push("price_change");
         }
 
-        if (item.batchNumber) {
-          const existingBatch = (
-            await db
-              .select()
-              .from(batches)
-              .where(sql`${batches.medicineId} = ${existingMedicine.id} and ${batches.batchNo} = ${item.batchNumber}`)
-              .limit(1)
-          )[0];
-          if (existingBatch) flags.push("existing_batch");
+        if (item.batchNumber && existingBatchKeys.has(`${existingMedicine.id}|${item.batchNumber.toUpperCase()}`)) {
+          flags.push("existing_batch");
         }
       }
 
@@ -194,8 +212,7 @@ async function buildDraftFromExtraction(db: ReturnType<typeof getDb>, extracted:
         confidence: item.confidence,
         flags,
       };
-    }),
-  );
+    });
 
   flagSuspiciousDuplicateRows(items);
 
@@ -471,20 +488,26 @@ export const savePurchase = createServerFn({ method: "POST" })
         })
         .returning();
 
-      for (const rawItem of data.items) {
-        // Defensive normalization here too — a manually-added or manually-edited line item may
-        // not have gone through buildDraftFromExtraction's upper-casing.
-        const item = {
-          ...rawItem,
-          medicineNameRaw: rawItem.medicineNameRaw.toUpperCase(),
-          pack: rawItem.pack?.toUpperCase() ?? rawItem.pack,
-          batchNo: rawItem.batchNo?.toUpperCase() ?? rawItem.batchNo,
-        };
-        let medicineId = item.medicineId;
-        if (!medicineId) {
-          const inserted = await db
-            .insert(medicines)
-            .values({
+      // Set-based inserts: a constant handful of round trips per purchase instead of 3-4 per line
+      // item (a 20-line invoice used to make ~80 sequential database calls).
+      // Defensive normalization here too — a manually-added or manually-edited line item may not
+      // have gone through buildDraftFromExtraction's upper-casing.
+      const items = data.items.map((rawItem) => ({
+        ...rawItem,
+        medicineNameRaw: rawItem.medicineNameRaw.toUpperCase(),
+        pack: rawItem.pack?.toUpperCase() ?? rawItem.pack,
+        batchNo: rawItem.batchNo?.toUpperCase() ?? rawItem.batchNo,
+      }));
+
+      // Lines for medicines not yet in the catalog get one created each, in one statement.
+      // Postgres returns the rows of a multi-row INSERT ... VALUES in the order given, which is
+      // what pairs each new id back with its line.
+      const newMedicineLines = items.filter((item) => !item.medicineId);
+      if (newMedicineLines.length > 0) {
+        const created = await db
+          .insert(medicines)
+          .values(
+            newMedicineLines.map((item) => ({
               name: item.medicineNameRaw,
               pack: item.pack ?? undefined,
               mrp: item.mrp,
@@ -492,44 +515,55 @@ export const savePurchase = createServerFn({ method: "POST" })
               purchasePrice: item.purchasePrice,
               gstPercent: item.gstPercent,
               hsnCode: item.hsnCode ?? undefined,
-            })
-            .returning();
-          medicineId = inserted[0].id;
-        }
-
-        await db.insert(purchaseItems).values({
-          purchaseId: purchase.id,
-          medicineId,
-          medicineNameRaw: item.medicineNameRaw,
-          pack: item.pack,
-          batchNo: item.batchNo,
-          expiryDate: item.expiryDate,
-          manufactureDate: item.manufactureDate,
-          hsnCode: item.hsnCode,
-          mrp: item.mrp,
-          ptr: item.ptr,
-          pts: item.pts,
-          purchasePrice: item.purchasePrice,
-          sellingPrice: item.sellingPrice,
-          gstPercent: item.gstPercent,
-          cgst: item.cgst,
-          sgst: item.sgst,
-          igst: item.igst,
-          discount: item.discount,
-          scheme: item.scheme,
-          freeQty: item.freeQty,
-          quantity: item.quantity,
-          confidence: item.confidence,
-          flags: JSON.stringify(item.flags ?? []),
+            })),
+          )
+          .returning({ id: medicines.id });
+        newMedicineLines.forEach((item, i) => {
+          item.medicineId = created[i].id;
         });
+      }
 
-        if (item.batchNo && item.expiryDate) {
-          const [batch] = await db
-            .insert(batches)
-            .values({
-              medicineId,
-              batchNo: item.batchNo,
-              expiryDate: item.expiryDate,
+      if (items.length > 0) {
+        await db.insert(purchaseItems).values(
+          items.map((item) => ({
+            purchaseId: purchase.id,
+            medicineId: item.medicineId,
+            medicineNameRaw: item.medicineNameRaw,
+            pack: item.pack,
+            batchNo: item.batchNo,
+            expiryDate: item.expiryDate,
+            manufactureDate: item.manufactureDate,
+            hsnCode: item.hsnCode,
+            mrp: item.mrp,
+            ptr: item.ptr,
+            pts: item.pts,
+            purchasePrice: item.purchasePrice,
+            sellingPrice: item.sellingPrice,
+            gstPercent: item.gstPercent,
+            cgst: item.cgst,
+            sgst: item.sgst,
+            igst: item.igst,
+            discount: item.discount,
+            scheme: item.scheme,
+            freeQty: item.freeQty,
+            quantity: item.quantity,
+            confidence: item.confidence,
+            flags: JSON.stringify(item.flags ?? []),
+          })),
+        );
+      }
+
+      // Stock only for lines with a batch and expiry. Each movement is built from the batch row
+      // the insert returned (its own id, medicine and quantity), so nothing depends on row order.
+      const stockLines = items.filter((item) => item.batchNo && item.expiryDate);
+      if (stockLines.length > 0) {
+        const createdBatches = await db
+          .insert(batches)
+          .values(
+            stockLines.map((item) => ({
+              medicineId: item.medicineId!,
+              batchNo: item.batchNo!,
+              expiryDate: item.expiryDate!,
               manufactureDate: item.manufactureDate ?? undefined,
               quantity: item.quantity + (item.freeQty ?? 0),
               purchasePrice: item.purchasePrice,
@@ -538,19 +572,21 @@ export const savePurchase = createServerFn({ method: "POST" })
               pts: item.pts ?? 0,
               supplierId,
               purchaseId: purchase.id,
-            })
-            .returning();
+            })),
+          )
+          .returning({ id: batches.id, medicineId: batches.medicineId, quantity: batches.quantity });
 
-          await db.insert(stockMovements).values({
-            medicineId,
+        await db.insert(stockMovements).values(
+          createdBatches.map((batch) => ({
+            medicineId: batch.medicineId,
             batchId: batch.id,
             type: "in",
-            quantity: item.quantity + (item.freeQty ?? 0),
+            quantity: batch.quantity,
             reason: "Purchase entry",
             referenceType: "purchase",
             referenceId: purchase.id,
-          });
-        }
+          })),
+        );
       }
 
       let creditNoteAmount = 0;

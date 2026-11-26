@@ -1,6 +1,6 @@
 import { useDeferredValue, useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   Camera,
@@ -42,6 +42,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Checkbox } from "@/components/ui/checkbox";
 import { formatDate, formatInr } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 
 export const Route = createFileRoute("/app/purchases/new")({
   component: NewPurchase,
@@ -89,9 +90,11 @@ function NewPurchase() {
   const [medicineSearch, setMedicineSearch] = useState("");
   const [moreDetailsOpen, setMoreDetailsOpen] = useState(false);
   const [showAdvancedCols, setShowAdvancedCols] = useState(false);
+  const debouncedMedicineSearch = useDebouncedValue(medicineSearch);
   const { data: medicineResults } = useQuery({
-    queryKey: ["medicines", medicineSearch],
-    queryFn: () => listMedicines({ data: { search: medicineSearch } }),
+    placeholderData: keepPreviousData,
+    queryKey: ["medicines", debouncedMedicineSearch],
+    queryFn: () => listMedicines({ data: { search: debouncedMedicineSearch } }),
     enabled: addItemOpen,
   });
   // Open credit notes from this bill's supplier are deducted by default; the user can untick any

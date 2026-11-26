@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { eq, desc, sql, and, or, ilike } from "drizzle-orm";
+import { eq, desc, sql, and, or, ilike, inArray } from "drizzle-orm";
 import { sales, saleItems, batches, medicines, customers, doctors, stockMovements } from "../db/schema";
 import { withTenant } from "../db/tenant.server";
 import { requireUserId } from "../auth/require-user.server";
@@ -41,17 +41,32 @@ export const createSale = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const userId = await requireUserId();
     return withTenant(userId, async (db) => {
+      // Every statement here is a network round trip, so the work is done in set-based statements
+      // whose count doesn't grow with the number of cart lines — the old per-line select/insert/
+      // re-select/update/insert loop cost ~5 round trips per line (a 5-line bill took ~27).
+      const isEstimateOrQuote = data.billType === "estimate" || data.billType === "quotation";
+
+      // The same batch can appear on more than one cart line; stock is checked against the total.
+      const qtyByBatch = new Map<number, number>();
       for (const item of data.items) {
-        const [batch] = await db.select().from(batches).where(eq(batches.id, item.batchId));
-        if (!batch || batch.quantity < item.quantity) {
-          throw new Error(`Insufficient stock for batch ${batch?.batchNo ?? item.batchId}`);
+        qtyByBatch.set(item.batchId, (qtyByBatch.get(item.batchId) ?? 0) + item.quantity);
+      }
+      const batchIds = [...qtyByBatch.keys()];
+      const stock = await db
+        .select({ id: batches.id, batchNo: batches.batchNo, quantity: batches.quantity })
+        .from(batches)
+        .where(inArray(batches.id, batchIds));
+      const stockById = new Map(stock.map((b) => [b.id, b]));
+      for (const [batchId, qty] of qtyByBatch) {
+        const batch = stockById.get(batchId);
+        if (!batch || batch.quantity < qty) {
+          throw new Error(`Insufficient stock for batch ${batch?.batchNo ?? batchId}`);
         }
       }
 
       const subtotal = data.items.reduce((sum, i) => sum + i.salePrice * i.quantity, 0);
       const gstAmount = data.items.reduce((sum, i) => sum + (i.salePrice * i.quantity * i.gstPercent) / 100, 0);
       const total = subtotal + gstAmount - data.discount;
-      const isEstimateOrQuote = data.billType === "estimate" || data.billType === "quotation";
       const paymentStatus = data.billType === "credit" ? "pending" : "paid";
 
       const billNumber = await nextBillNumber(db, data.billType === "gst" ? "GST" : "BILL");
@@ -75,13 +90,28 @@ export const createSale = createServerFn({ method: "POST" })
         })
         .returning();
 
-      for (const item of data.items) {
-        await db.insert(saleItems).values({ saleId: sale.id, ...item });
+      await db.insert(saleItems).values(data.items.map((item) => ({ saleId: sale.id, ...item })));
 
-        if (!isEstimateOrQuote) {
-          const [batch] = await db.select().from(batches).where(eq(batches.id, item.batchId));
-          await db.update(batches).set({ quantity: batch.quantity - item.quantity }).where(eq(batches.id, item.batchId));
-          await db.insert(stockMovements).values({
+      if (!isEstimateOrQuote) {
+        // One atomic decrement for all batches. The `quantity >= sold` guard makes it safe against
+        // two counters selling the same batch at the same moment: the check above read stock
+        // before this point, so it alone could let both sales through and drive stock negative.
+        const soldRows = sql.join(
+          [...qtyByBatch].map(([id, qty]) => sql`(${id}::int, ${qty}::int)`),
+          sql`, `,
+        );
+        const updated = await db.execute(sql`
+          update ${batches} as b
+          set quantity = b.quantity - v.sold
+          from (values ${soldRows}) as v(id, sold)
+          where b.id = v.id and b.quantity >= v.sold
+          returning b.id`);
+        if (updated.rows.length !== qtyByBatch.size) {
+          throw new Error("Stock changed while this bill was being saved — please check quantities and try again.");
+        }
+
+        await db.insert(stockMovements).values(
+          data.items.map((item) => ({
             medicineId: item.medicineId,
             batchId: item.batchId,
             type: "out",
@@ -89,18 +119,15 @@ export const createSale = createServerFn({ method: "POST" })
             reason: "Sale",
             referenceType: "sale",
             referenceId: sale.id,
-          });
-        }
+          })),
+        );
       }
 
       if (data.billType === "credit" && data.customerId) {
-        const [customer] = await db.select().from(customers).where(eq(customers.id, data.customerId));
-        if (customer) {
-          await db
-            .update(customers)
-            .set({ creditBalance: customer.creditBalance + total })
-            .where(eq(customers.id, data.customerId));
-        }
+        await db
+          .update(customers)
+          .set({ creditBalance: sql`${customers.creditBalance} + ${total}` })
+          .where(eq(customers.id, data.customerId));
       }
 
       return { saleId: sale.id, billNumber, total };

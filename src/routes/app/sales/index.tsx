@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Barcode, Dices, Pencil, Plus, Printer, Search, ShoppingCart, Trash2 } from "lucide-react";
 import { listMedicines, searchMedicineBatches } from "@/lib/api/medicines.functions";
@@ -22,6 +22,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { formatInr, formatDate } from "@/lib/format";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 
 type BatchOption = Awaited<ReturnType<typeof listBatchesForMedicine>>[number];
 type CartableBatch = {
@@ -115,10 +116,12 @@ function SalesPos() {
     };
   }, []);
 
+  const debouncedSearch = useDebouncedValue(search);
   const { data: searchResults } = useQuery({
-    queryKey: ["medicine-batch-search", search],
-    queryFn: () => searchMedicineBatches({ data: { search } }),
-    enabled: search.length > 0,
+    placeholderData: keepPreviousData,
+    queryKey: ["medicine-batch-search", debouncedSearch],
+    queryFn: () => searchMedicineBatches({ data: { search: debouncedSearch } }),
+    enabled: debouncedSearch.length > 0,
   });
   const { data: doctors } = useQuery({ queryKey: ["doctors"], queryFn: () => listDoctors() });
   const { data: customers } = useQuery({ queryKey: ["customers"], queryFn: () => listCustomers() });
