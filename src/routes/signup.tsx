@@ -7,7 +7,6 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Separator } from "@/components/ui/separator";
 
 export const Route = createFileRoute("/signup")({
   beforeLoad: async () => {
@@ -23,9 +22,6 @@ function SignupPage() {
   const [name, setName] = useState("");
   const [pharmacyName, setPharmacyName] = useState("");
   const [mobile, setMobile] = useState("");
-  const [dlNo, setDlNo] = useState("");
-  const [gstNumber, setGstNumber] = useState("");
-  const [address, setAddress] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -37,9 +33,6 @@ function SignupPage() {
           name,
           pharmacyName,
           mobile,
-          dlNo: dlNo || undefined,
-          gstNumber: gstNumber || undefined,
-          address: address || undefined,
           email,
           password,
         },
@@ -47,7 +40,8 @@ function SignupPage() {
     onSuccess: () => {
       // Same as login — a brand new account must never see another session's cached data.
       queryClient.clear();
-      navigate({ to: "/app/dashboard" });
+      // Straight into the guided setup (pharmacy details, bills, email) for a brand new account.
+      navigate({ to: "/onboarding", search: { step: 1 } });
     },
     onError: (err) => setError(err instanceof Error ? err.message : "Failed to sign up."),
   });
@@ -74,17 +68,18 @@ function SignupPage() {
                 signupMutation.mutate();
               }}
             >
-              <div className="flex flex-col gap-1.5">
-                <p className="text-sm font-semibold text-foreground">Pharmacy Details</p>
-                <p className="text-xs text-muted-foreground">
-                  Printed on every bill — you can change these anytime in Settings.
-                </p>
-              </div>
+              <p className="text-xs text-muted-foreground">
+                Takes a minute. Next, a short guided setup helps you add your shop details and connect email.
+              </p>
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="pharmacyName">Pharmacy Name</Label>
                 <Input id="pharmacyName" value={pharmacyName} onChange={(e) => setPharmacyName(e.target.value)} required />
               </div>
               <div className="grid grid-cols-2 gap-3">
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="name">Your Name</Label>
+                  <Input id="name" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} required />
+                </div>
                 <div className="flex flex-col gap-1.5">
                   <Label htmlFor="mobile">Mobile Number</Label>
                   <Input
@@ -96,28 +91,6 @@ function SignupPage() {
                     required
                   />
                 </div>
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="dlNo">D.L. No (optional)</Label>
-                  <Input id="dlNo" value={dlNo} onChange={(e) => setDlNo(e.target.value)} />
-                </div>
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="gstNumber">GST Number (optional)</Label>
-                <Input id="gstNumber" value={gstNumber} onChange={(e) => setGstNumber(e.target.value)} />
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="address">Address (optional)</Label>
-                <Input id="address" value={address} onChange={(e) => setAddress(e.target.value)} />
-              </div>
-
-              <Separator />
-
-              <div className="flex flex-col gap-1.5">
-                <p className="text-sm font-semibold text-foreground">Your Details</p>
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="name">Your Name</Label>
-                <Input id="name" value={name} onChange={(e) => setName(e.target.value)} required />
               </div>
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="email">Email</Label>

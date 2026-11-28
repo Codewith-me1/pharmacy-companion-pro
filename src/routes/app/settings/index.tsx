@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
@@ -41,21 +41,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-
-// Auto-fills IMAP host/port for common providers so most users never have to see, let alone
-// touch, those fields — only unusual/self-hosted mail servers need the Advanced section.
-const KNOWN_IMAP_PROVIDERS: { match: RegExp; host: string; port: number }[] = [
-  { match: /@gmail\.com$/i, host: "imap.gmail.com", port: 993 },
-  { match: /@(outlook|hotmail|live)\.[a-z.]+$/i, host: "outlook.office365.com", port: 993 },
-  { match: /@yahoo\.[a-z.]+$/i, host: "imap.mail.yahoo.com", port: 993 },
-  { match: /@icloud\.com$/i, host: "imap.mail.me.com", port: 993 },
-  { match: /@zoho\.[a-z.]+$/i, host: "imap.zoho.com", port: 993 },
-];
-
-function guessImapConfig(email: string): { host: string; port: number } | null {
-  const provider = KNOWN_IMAP_PROVIDERS.find((p) => p.match.test(email.trim()));
-  return provider ? { host: provider.host, port: provider.port } : null;
-}
+import { guessImapConfig } from "@/lib/imap-providers";
 
 export const Route = createFileRoute("/app/settings/")({
   component: SettingsPage,
@@ -129,9 +115,16 @@ function SettingsPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <div>
-        <h1 className="text-xl font-bold">Settings</h1>
-        <p className="text-sm text-muted-foreground">Business configuration and roadmap.</p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-bold">Settings</h1>
+          <p className="text-sm text-muted-foreground">Business configuration and roadmap.</p>
+        </div>
+        <Button variant="outline" size="sm" asChild>
+          <Link to="/onboarding" search={{ step: 1 }}>
+            Run setup guide
+          </Link>
+        </Button>
       </div>
 
       <Card>

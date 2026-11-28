@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useRouteContext } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import {
   IndianRupee,
@@ -14,6 +14,7 @@ import { LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, R
 import { getDashboardStats } from "@/lib/api/dashboard.functions";
 import { getBusinessSettings } from "@/lib/api/business-settings.functions";
 import { StatCard } from "@/components/stat-card";
+import { SetupChecklist } from "@/components/setup-checklist";
 import { GlobalSearch } from "@/components/global-search";
 import { AiChatbot } from "@/components/ai-chatbot";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -31,6 +32,7 @@ function Dashboard() {
     refetchInterval: 30_000,
   });
   const { data: business } = useQuery({ queryKey: ["business-settings"], queryFn: () => getBusinessSettings() });
+  const { user } = useRouteContext({ from: "/app" });
 
   if (isLoading || !data) {
     return <div className="text-sm text-muted-foreground">Loading dashboard…</div>;
@@ -46,6 +48,8 @@ function Dashboard() {
         </div>
         <GlobalSearch />
       </div>
+
+      <SetupChecklist userId={user.id} stats={data} />
 
       <div className="grid grid-cols-2 gap-3 sm:gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
         <StatCard
