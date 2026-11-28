@@ -1,3 +1,12 @@
+import {
+  REPORT_BASE_CSS,
+  escapeHtml as esc,
+  formatExpiryShort,
+  money,
+  printHtmlDocument,
+  todayDdMmYyyy,
+} from "./print-document";
+
 export type SupplierReturnItem = {
   medicineName: string;
   pack?: string | null;
@@ -15,31 +24,26 @@ export type SupplierReturnReportData = {
   items: SupplierReturnItem[];
 };
 
-function esc(value: string) {
-  return value.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c] ?? c);
-}
-
-function formatExpiry(value: string) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const year = String(date.getFullYear()).slice(-2);
-  return `${month}/${year}`;
-}
-
-export function printSupplierReturnReport(data: SupplierReturnReportData) {
-  const rows = data.items
-    .map((item) => {
+/** The expiry / breakage return sheet handed to a supplier along with the goods. */
+export function printSupplierReturnReport(data: SupplierReturnReportData): Promise<void> {
+  const items = data.items.filter((item) => item.quantity > 0);
+  let totalQty = 0;
+  let totalAmount = 0;
+  const rows = items
+    .map((item, i) => {
       const amount = item.mrp * item.quantity;
+      totalQty += item.quantity;
+      totalAmount += amount;
       return `
       <tr>
+        <td class="center">${i + 1}</td>
         <td>${esc(item.medicineName)}</td>
         <td class="center">${esc(item.pack || "-")}</td>
-        <td class="center">${item.quantity}</td>
+        <td class="right">${item.quantity}</td>
         <td class="center">${esc(item.batchNo)}</td>
-        <td class="center">${formatExpiry(item.expiryDate)}</td>
-        <td class="right">${item.mrp.toFixed(2)}</td>
-        <td class="right">${amount.toFixed(2)}</td>
+        <td class="center">${esc(formatExpiryShort(item.expiryDate))}</td>
+        <td class="right">${money(item.mrp)}</td>
+        <td class="right">${money(amount)}</td>
         <td class="center">EXPIRY</td>
       </tr>`;
     })
@@ -49,56 +53,54 @@ export function printSupplierReturnReport(data: SupplierReturnReportData) {
 <html>
 <head>
 <meta charset="utf-8" />
-<title>Expiry Return — ${esc(data.supplierName)}</title>
-<style>
-  * { box-sizing: border-box; }
-  body { font-family: 'Times New Roman', serif; padding: 24px; color: #111; max-width: 800px; margin: 0 auto; font-size: 13px; }
-  h1 { font-size: 15px; text-align: center; text-decoration: underline; letter-spacing: 1px; margin: 0 0 20px; }
-  .field { margin-bottom: 8px; }
-  .field .label { font-weight: bold; }
-  .blank-line { display: inline-block; min-width: 220px; border-bottom: 1px solid #111; }
-  table { width: 100%; border-collapse: collapse; margin-top: 16px; }
-  th, td { border: 1px solid #111; padding: 5px 6px; font-size: 12px; }
-  th { background: #eee; text-align: left; }
-  .center { text-align: center; }
-  .right { text-align: right; }
-  @media print { @page { margin: 12mm; size: A4; } }
-</style>
+<title>Expiry Return - ${esc(data.supplierName)}</title>
+<style>${REPORT_BASE_CSS}</style>
 </head>
 <body>
   <h1>DETAILS OF EXPIRY / LEAKAGE / BREAKAGE</h1>
-  <div class="field"><span class="label">Firm Name:</span> ${esc(data.firmName || "")}</div>
-  <div class="field"><span class="label">Date:</span> <span class="blank-line">&nbsp;</span></div>
-  <div class="field"><span class="label">D.L. No:</span> ${esc(data.dlNo || "")}</div>
-  <div class="field"><span class="label">Mobile No:</span> ${esc(data.mobile || "")}</div>
-  <div class="field"><span class="label">To:</span> <span class="blank-line">&nbsp;</span></div>
-  <div class="field">KINDLY RECEIVE THE FOLLOWING GOODS:</div>
+  <div class="meta" style="margin-top:12px">
+    <div>
+      <b>From:</b> ${esc(data.firmName || "")}<br />
+      <b>D.L. No:</b> ${esc(data.dlNo || "")}<br />
+      <b>Mobile No:</b> ${esc(data.mobile || "")}
+    </div>
+    <div style="text-align:right">
+      <b>Date:</b> ${todayDdMmYyyy()}<br />
+      <b>To:</b> ${esc(data.supplierName)}
+    </div>
+  </div>
+  <p>Kindly receive the following goods and issue a credit note for the same:</p>
   <table>
     <thead>
       <tr>
+        <th class="center">#</th>
         <th>NAME OF PRODUCT</th>
-        <th>PACK</th>
-        <th>QTY</th>
-        <th>BATCH</th>
-        <th>EXPIRY</th>
-        <th>MRP</th>
-        <th>AMOUNT</th>
-        <th>REMARK</th>
+        <th class="center">PACK</th>
+        <th class="right">QTY</th>
+        <th class="center">BATCH</th>
+        <th class="center">EXPIRY</th>
+        <th class="right">MRP</th>
+        <th class="right">AMOUNT</th>
+        <th class="center">REMARK</th>
       </tr>
     </thead>
-    <tbody>${rows}</tbody>
+    <tbody>${rows || `<tr><td colspan="9" class="empty">No items to return.</td></tr>`}</tbody>
+    <tfoot>
+      <tr>
+        <td colspan="3" class="right">TOTAL (${items.length} item${items.length === 1 ? "" : "s"})</td>
+        <td class="right">${totalQty}</td>
+        <td colspan="3"></td>
+        <td class="right">${money(totalAmount)}</td>
+        <td></td>
+      </tr>
+    </tfoot>
   </table>
+  <div class="signs">
+    <div>Sent by (${esc(data.firmName || "Pharmacy")})</div>
+    <div>Received by (${esc(data.supplierName)})</div>
+  </div>
 </body>
 </html>`;
 
-  const printWindow = window.open("", "_blank", "width=900,height=700");
-  if (!printWindow) {
-    throw new Error("Popup blocked — allow popups for this site to print reports.");
-  }
-  printWindow.document.write(html);
-  printWindow.document.close();
-  printWindow.focus();
-  setTimeout(() => {
-    printWindow.print();
-  }, 250);
+  return printHtmlDocument(html);
 }

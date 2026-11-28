@@ -9,6 +9,7 @@ import {
   PackageX,
   Pencil,
   Plus,
+  Printer,
   ReceiptText,
   Search,
   SearchCheck,
@@ -29,6 +30,7 @@ import {
 import { BatchEditDialog, DeleteBatchDialog, type EditableBatch } from "@/components/batch-dialogs";
 import { ImportBatchesDialog } from "@/components/import-batches-dialog";
 import { printSupplierReturnReport } from "@/lib/print-supplier-report";
+import { printExpiryReport } from "@/lib/print-expiry-report";
 import { StatCard } from "@/components/stat-card";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -169,6 +171,28 @@ function ExpiryPage() {
     .map((s) => ({ ...s, items: s.items.filter((i) => matchesSearch(i, search)) }))
     .filter((s) => s.items.length > 0);
   const filteredExpired = data.expired.filter((i) => matchesSearch(i, search));
+
+  function runPrint(job: Promise<void>) {
+    job.catch((err) => toast.error(err instanceof Error ? err.message : "Could not print the report."));
+  }
+
+  // A real report document (both sections, totals, pharmacy header) — not window.print(), which
+  // printed the app screen itself: sidebar, buttons and only whichever tab happened to be open.
+  function handlePrintExpiryReport() {
+    const widest = data!.buckets.reduce((a, b) => (b.days > a.days ? b : a), data!.buckets[0]);
+    runPrint(
+      printExpiryReport({
+        firmName: business?.firmName,
+        address: business?.address,
+        dlNo: business?.dlNo,
+        mobile: business?.mobile,
+        horizonDays: widest?.days ?? 90,
+        expired: filteredExpired,
+        expiring: (widest?.items ?? []).filter((i) => matchesSearch(i, search)),
+        filter: search.trim() || undefined,
+      }),
+    );
+  }
 
   return (
     <div className="flex flex-col gap-6">
@@ -327,8 +351,8 @@ function ExpiryPage() {
             </DialogContent>
           </Dialog>
           <ImportBatchesDialog onImported={invalidate} />
-          <Button variant="outline" onClick={() => window.print()}>
-            Print Expiry Report
+          <Button variant="outline" onClick={handlePrintExpiryReport}>
+            <Printer className="h-3.5 w-3.5" /> Print Expiry Report
           </Button>
         </div>
       </div>
@@ -552,7 +576,7 @@ function ExpiryPage() {
                         size="sm"
                         variant="outline"
                         onClick={() =>
-                          printSupplierReturnReport({
+                          runPrint(printSupplierReturnReport({
                             firmName: business?.firmName,
                             dlNo: business?.dlNo,
                             mobile: business?.mobile,
@@ -565,7 +589,7 @@ function ExpiryPage() {
                               expiryDate: i.expiryDate,
                               mrp: i.mrp,
                             })),
-                          })
+                          }))
                         }
                       >
                         <Download className="h-3.5 w-3.5" /> Download Report
