@@ -5,6 +5,7 @@ import { sales, saleItems, batches, medicines, customers, doctors, stockMovement
 import { withTenant } from "../db/tenant.server";
 import { requireUserId } from "../auth/require-user.server";
 import type { getDb } from "../db/client.server";
+import { roundToRupee } from "../purchase-math";
 
 async function nextBillNumber(db: ReturnType<typeof getDb>, prefix: string) {
   const [{ count }] = await db.select({ count: sql<number>`count(*)::int` }).from(sales);
@@ -66,7 +67,8 @@ export const createSale = createServerFn({ method: "POST" })
 
       const subtotal = data.items.reduce((sum, i) => sum + i.salePrice * i.quantity, 0);
       const gstAmount = data.items.reduce((sum, i) => sum + (i.salePrice * i.quantity * i.gstPercent) / 100, 0);
-      const total = subtotal + gstAmount - data.discount;
+      // Rounded to the whole rupee: 50 paise and up go up (151.58 -> 152), below go down.
+      const total = roundToRupee(subtotal + gstAmount - data.discount);
       const paymentStatus = data.billType === "credit" ? "pending" : "paid";
 
       const billNumber = await nextBillNumber(db, data.billType === "gst" ? "GST" : "BILL");

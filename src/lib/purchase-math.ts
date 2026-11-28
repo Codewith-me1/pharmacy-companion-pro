@@ -18,6 +18,20 @@ export function roundPaise(n: number): number {
   return Math.round(Number((n * 100).toPrecision(12))) / 100;
 }
 
+// Bill round off to the whole rupee: 50 paise and above go up (151.50 / 151.58 -> 152), below 50
+// go down (151.49 -> 151). Rounds to paise first, so a total that is 151.50 on paper but held as
+// 151.4999999 after adding up many lines still goes up instead of silently down.
+export function roundToRupee(n: number): number {
+  return Math.round(roundPaise(n));
+}
+
+/** Whole-rupee total and the round-off that gets there (e.g. 151.58 -> 152, round off +0.42). */
+export function billRounding(amount: number) {
+  const exact = roundPaise(amount);
+  const total = roundToRupee(exact);
+  return { exact, total, roundOff: roundPaise(total - exact) };
+}
+
 // Every amount below is rounded to paise per line, then summed — the same way supplier billing
 // software (e.g. C-Square/Marg) prints its invoice foot. Summing unrounded values and rounding
 // once at the end drifts from the printed invoice by a few paise on almost every bill.
@@ -65,7 +79,7 @@ export function purchaseBillSummary(items: PurchaseLine[]) {
   const taxable = roundPaise(items.reduce((sum, item) => sum + netLineAmount(item), 0));
   const gst = roundPaise(items.reduce((sum, item) => sum + lineGstAmount(item), 0));
   const total = roundPaise(taxable + gst);
-  const netPayable = Math.round(total);
+  const netPayable = roundToRupee(total);
   return { gross, discount, taxable, gst, total, roundOff: roundPaise(netPayable - total), netPayable };
 }
 

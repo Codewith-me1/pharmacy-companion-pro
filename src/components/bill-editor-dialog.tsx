@@ -15,6 +15,7 @@ import {
 } from "@/lib/print-bill";
 import { saveBillSettings } from "@/lib/api/bill-settings.functions";
 import { formatInr } from "@/lib/format";
+import { roundToRupee } from "@/lib/purchase-math";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -147,7 +148,7 @@ function BillEditor({ bill, onDone }: { bill: PrintBillData; onDone: () => void 
   }
 
   const subtotal = draft.items.reduce((sum, i) => sum + i.rate * i.quantity, 0);
-  const grandTotal = Math.round(subtotal - draft.discount);
+  const grandTotal = roundToRupee(subtotal - draft.discount);
 
   function handlePrint() {
     try {

@@ -23,6 +23,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { formatInr, formatDate } from "@/lib/format";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { billRounding, roundToRupee } from "@/lib/purchase-math";
 
 type BatchOption = Awaited<ReturnType<typeof listBatchesForMedicine>>[number];
 type CartableBatch = {
@@ -202,7 +203,9 @@ function SalesPos() {
   const gstAmount = cart.reduce((s, l) => s + (l.salePrice * l.quantity * l.gstPercent) / 100, 0);
   // Rounded to paise here so the figure shown on screen is the exact figure stored on the bill.
   const discountAmount = Number(((subtotal * discountPercent) / 100).toFixed(2));
-  const total = subtotal + gstAmount - discountAmount;
+  // Bill total rounded to the whole rupee (50 paise and up go up) — the same rule the server
+  // applies when saving, so the screen, the stored sale and the printed bill all agree.
+  const { total, roundOff } = billRounding(subtotal + gstAmount - discountAmount);
 
   const saleMutation = useMutation({
     mutationFn: () =>
@@ -616,6 +619,9 @@ function SalesPos() {
               label={discountPercent > 0 ? `Discount (${discountPercent}%)` : "Discount"}
               value={`- ${formatInr(discountAmount)}`}
             />
+            {roundOff !== 0 && (
+              <Row label="Round off" value={`${roundOff > 0 ? "+" : "−"} ₹${Math.abs(roundOff).toFixed(2)}`} />
+            )}
             <div className="border-t border-border pt-2">
               <Row label="Total" value={formatInr(total)} bold />
             </div>
@@ -662,7 +668,7 @@ function SalesPos() {
               <p className="text-base font-bold">
                 Total:{" "}
                 {formatInr(
-                  Math.round(lastBill.items.reduce((s, i) => s + i.rate * i.quantity, 0) - lastBill.discount),
+                  roundToRupee(lastBill.items.reduce((s, i) => s + i.rate * i.quantity, 0) - lastBill.discount),
                 )}
               </p>
               <div className="grid grid-cols-2 gap-2">

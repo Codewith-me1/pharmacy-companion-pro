@@ -1,3 +1,5 @@
+import { billRounding } from "./purchase-math";
+
 export type PrintBillItem = {
   medicineName: string;
   pack?: string | null;
@@ -228,9 +230,7 @@ function renderCopy(bill: PrintBillData, label: "Original Copy" | "Duplicate Cop
   const layout = bill.layout ?? layoutFromSettings(settings);
   const show = (section: BillSectionKey) => !layout.hiddenSections.includes(section);
   const subtotal = bill.items.reduce((sum, i) => sum + i.rate * i.quantity, 0);
-  const beforeRounding = subtotal - bill.discount;
-  const grandTotal = Math.round(beforeRounding);
-  const roundOff = grandTotal - beforeRounding;
+  const { total: grandTotal, roundOff } = billRounding(subtotal - bill.discount);
 
   const columns = ALL_COLUMNS.filter((c) => !layout.hiddenColumns.includes(c.key));
   const headerRow = columns.map((c) => `<th>${c.header}</th>`).join("");
