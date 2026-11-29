@@ -433,6 +433,7 @@ export const savePurchase = createServerFn({ method: "POST" })
       items: z.array(draftItemInput),
       // Open credit notes of this supplier to deduct from the bill, in the order to apply them.
       creditNoteIds: z.array(z.number()).default([]),
+      gstMethod: z.enum(["slab", "line"]).optional(),
     }),
   )
   .handler(async ({ data }) => {
@@ -607,7 +608,11 @@ export const savePurchase = createServerFn({ method: "POST" })
           return { id: note.id, remaining: note.amount - note.appliedAmount };
         });
 
-        const billTotal = purchaseBillTotal({ invoiceTotal: data.invoiceTotal, items: data.items });
+        const billTotal = purchaseBillTotal({
+          invoiceTotal: data.invoiceTotal,
+          items: data.items,
+          gstMethod: data.gstMethod,
+        });
         for (const { note, amount } of allocateCreditNotes(billTotal, ordered)) {
           await db
             .update(creditNotes)

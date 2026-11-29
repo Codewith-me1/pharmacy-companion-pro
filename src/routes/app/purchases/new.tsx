@@ -22,6 +22,8 @@ import {
   allocateCreditNotes,
   grossLineAmount,
   purchaseBillSummary,
+  detectGstMethod,
+  type GstMethod,
   purchaseBillTotal,
 } from "@/lib/purchase-math";
 import { fileToBase64 } from "@/lib/file-to-base64";
@@ -109,9 +111,34 @@ function NewPurchase() {
   });
   const openNotes = openCredit?.notes ?? [];
   const selectedNotes = openNotes.filter((n) => !excludedNoteIds.includes(n.id));
-  const summary = purchaseBillSummary(draft?.items ?? []);
+  // GST rounding: per rate slab or per item. Picked automatically when the supplier's printed GST
+  // (or grand total) tells us which one their software used; otherwise the user's last choice.
+  const [gstMethodChoice, setGstMethodChoice] = useState<GstMethod | null>(null);
+  const [preferredGstMethod, setPreferredGstMethod] = useState<GstMethod>("slab");
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("medios:gst-method");
+      if (saved === "slab" || saved === "line") setPreferredGstMethod(saved);
+    } catch {
+      /* storage unavailable — keep the default */
+    }
+  }, []);
+  const detectedGstMethod = draft
+    ? detectGstMethod(draft.items, { taxAmount: draft.taxAmount, invoiceTotal: draft.invoiceTotal })
+    : null;
+  const gstMethod: GstMethod = gstMethodChoice ?? detectedGstMethod ?? preferredGstMethod;
+  function chooseGstMethod(method: GstMethod) {
+    setGstMethodChoice(method);
+    setPreferredGstMethod(method);
+    try {
+      localStorage.setItem("medios:gst-method", method);
+    } catch {
+      /* not remembered — fine */
+    }
+  }
+  const summary = purchaseBillSummary(draft?.items ?? [], gstMethod);
   const billTotal = draft
-    ? purchaseBillTotal({ invoiceTotal: draft.invoiceTotal, items: draft.items })
+    ? purchaseBillTotal({ invoiceTotal: draft.invoiceTotal, items: draft.items, gstMethod })
     : 0;
   const creditAllocations = allocateCreditNotes(billTotal, selectedNotes);
   const creditDeduction = creditAllocations.reduce((sum, a) => sum + a.amount, 0);
@@ -319,6 +346,7 @@ function NewPurchase() {
           // Only notes that actually take part of this bill; a ticked note left over once the bill
           // is fully covered stays open for the next one.
           creditNoteIds: creditAllocations.map((a) => a.note.id),
+          gstMethod,
         },
       });
       toast.success(
@@ -722,8 +750,55 @@ function NewPurchase() {
                   <span className="text-right font-mono">− {summary.discount.toFixed(2)}</span>
                   <span className="text-muted-foreground">Taxable amount</span>
                   <span className="text-right font-mono">{summary.taxable.toFixed(2)}</span>
-                  <span className="text-muted-foreground">Add: GST (CGST + SGST)</span>
+                  <span className="text-muted-foreground">Add: GST</span>
                   <span className="text-right font-mono">+ {summary.gst.toFixed(2)}</span>
+                  {summary.slabs
+                    .filter((slab) => slab.total > 0)
+                    .map((slab) => (
+                      <span
+                        key={`${slab.rate}-${slab.interState}`}
+                        className="col-span-2 flex justify-between pl-3 text-xs text-muted-foreground"
+                      >
+                        <span>
+                          {slab.rate}% on {slab.taxable.toFixed(2)}
+                        </span>
+                        <span className="font-mono">
+                          {slab.interState
+                            ? `IGST ${slab.igst.toFixed(2)}`
+                            : `CGST ${slab.cgst.toFixed(2)} + SGST ${slab.sgst.toFixed(2)}`}
+                        </span>
+                      </span>
+                    ))}
+                  <span className="col-span-2 flex items-center justify-between gap-2 pl-3 text-xs text-muted-foreground">
+                    <span>GST rounded</span>
+                    <span className="inline-flex overflow-hidden rounded border border-border">
+                      {(["slab", "line"] as const).map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => chooseGstMethod(m)}
+                          className={cn(
+                            "px-2 py-0.5",
+                            gstMethod === m ? "bg-primary text-primary-foreground" : "hover:bg-muted",
+                          )}
+                        >
+                          {m === "slab" ? "per GST rate" : "per item"}
+                        </button>
+                      ))}
+                    </span>
+                  </span>
+                  {draft.taxAmount > 0 && (
+                    <span
+                      className={cn(
+                        "col-span-2 pl-3 text-xs",
+                        Math.abs(draft.taxAmount - summary.gst) < 0.005 ? "text-primary" : "text-amber-600",
+                      )}
+                    >
+                      {Math.abs(draft.taxAmount - summary.gst) < 0.005
+                        ? "✓ Matches the invoice's GST amount"
+                        : `Invoice GST is ${draft.taxAmount.toFixed(2)} (difference ${(summary.gst - draft.taxAmount).toFixed(2)})`}
+                    </span>
+                  )}
                   <span className="text-muted-foreground">Total</span>
                   <span className="text-right font-mono">{summary.total.toFixed(2)}</span>
                   <span className="text-muted-foreground">Round off</span>
